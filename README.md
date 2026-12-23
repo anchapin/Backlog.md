@@ -216,7 +216,7 @@ projects:
 Opening the workspace finds nested repos automatically and gives you:
 
 - **Workspace Overview:** one cross-repo **Waiting for you** inbox for all agent questions, proposed decisions, and drafts, plus per-project summaries.
-- **All tasks & Flow:** shared filters and per-project dependency order across every repo (`backlog task flow --json` returns a plan for each project).
+- **All tasks, Board & Flow:** one board across every repo, where a card moves between its own project's columns, shared filters and per-project dependency order across every repo (`backlog task flow --json` returns a plan for each project).
 - **Switch projects anytime:** jump into any child repo from the Web sidebar, press `R` in the TUI, or target a repo from the CLI with `--project <key>` (`backlog workspace list` lists project keys; `--project .` targets workspace-root records).
 - **Shared Docs & ADRs:** promote a repo decision to workspace scope with `backlog decision promote decision-1 --project api` or move it back with `backlog decision demote <id>`.
 

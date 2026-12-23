@@ -83,17 +83,18 @@ const sortByCreatedDate = (tasks: Task[], direction: CreatedDateSortDirection): 
   });
 };
 
-const sortByDueDate = (tasks: Task[]): Task[] => {
-  return tasks.slice().sort((a, b) => {
-    const aDue = a.dueDate?.trim() || null;
-    const bDue = b.dueDate?.trim() || null;
-    if (aDue === null && bDue === null) return compareTaskIds(a.id, b.id);
-    if (aDue === null) return 1;
-    if (bDue === null) return -1;
-    if (aDue !== bDue) return aDue.localeCompare(bDue);
-    return compareTaskIds(a.id, b.id);
-  });
+/** Earliest due date first; tasks without one come last. */
+export const compareDueDates = (a: Pick<Task, 'id' | 'dueDate'>, b: Pick<Task, 'id' | 'dueDate'>): number => {
+  const aDue = a.dueDate?.trim() || null;
+  const bDue = b.dueDate?.trim() || null;
+  if (aDue === null && bDue === null) return compareTaskIds(a.id, b.id);
+  if (aDue === null) return 1;
+  if (bDue === null) return -1;
+  if (aDue !== bDue) return aDue.localeCompare(bDue);
+  return compareTaskIds(a.id, b.id);
 };
+
+const sortByDueDate = (tasks: Task[]): Task[] => tasks.slice().sort(compareDueDates);
 
 const TaskColumn: React.FC<TaskColumnProps> = ({
   title,

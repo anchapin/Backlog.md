@@ -42,3 +42,22 @@ export function isTerminalStatus(status: string | null | undefined, statuses: re
 		terminalStatus !== null && normalizeStatusForComparison(status) === normalizeStatusForComparison(terminalStatus)
 	);
 }
+
+/**
+ * The columns of a board that shows several projects: every configured status once, ignoring letter case. Each
+ * project's statuses keep their configured order where the orders agree; otherwise the earlier project's order wins.
+ */
+export function mergeStatuses(workflows: readonly (readonly string[])[]): string[] {
+	const merged: string[] = [];
+	for (const statuses of workflows) {
+		let next = 0;
+		for (const status of statuses) {
+			const existing = merged.findIndex(
+				(name) => normalizeStatusForComparison(name) === normalizeStatusForComparison(status),
+			);
+			if (existing === -1) merged.splice(next, 0, status);
+			next = Math.max(next, (existing === -1 ? next : existing) + 1);
+		}
+	}
+	return merged;
+}

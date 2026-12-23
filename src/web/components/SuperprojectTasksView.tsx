@@ -14,6 +14,7 @@ import TaskFlowView from "./TaskFlowView";
 import TaskLink from "./TaskLink";
 import { FilterButton, TaskLayoutIcon } from "./TaskToolbar";
 import { Button, buttonClass, SegmentedControl, SelectPopover } from "./ui";
+import WorkspaceTaskBoard from "./WorkspaceTaskBoard";
 
 interface AggregatedTaskRow {
 	project: WorkspaceProjectView;
@@ -152,7 +153,7 @@ export default function SuperprojectTasksView({
 }) {
 	const { t } = useI18n();
 	const [search, setSearch] = useState("");
-	const [layout, setLayout] = useState<"list" | "flow">("list");
+	const [layout, setLayout] = useState<"list" | "board" | "flow">("list");
 	const [projectFilter, setProjectFilter] = useState<string>("");
 	const [onlyReady, setOnlyReady] = useState(false);
 	const [onlyWaiting, setOnlyWaiting] = useState(false);
@@ -249,6 +250,7 @@ export default function SuperprojectTasksView({
 					onChange={setLayout}
 					options={[
 						{ value: "list", label: t("tasks.list"), icon: <TaskLayoutIcon layout="list" /> },
+						{ value: "board", label: t("tasks.board"), icon: <TaskLayoutIcon layout="board" /> },
 						{ value: "flow", label: t("tasks.flow"), icon: <TaskLayoutIcon layout="flow" /> },
 					]}
 				/>
@@ -279,7 +281,16 @@ export default function SuperprojectTasksView({
 							</div>
 						</section>
 					);
-				}) : groups.map((group) => (
+				}) : layout === "board" ? filtered.length > 0 && (
+					<WorkspaceTaskBoard
+						projects={activeProjects.filter((project) => !allowedFilterIds || allowedFilterIds.has(project.id))}
+						tasks={filtered.map(({ project, task }) => ({
+							project,
+							attribution: relativeLineageLabel(project, scopeId, byId),
+							task,
+						}))}
+					/>
+				) : groups.map((group) => (
 					<section key={group.key} className="flex flex-col gap-2">
 						<h2 className="section-caption flex items-center gap-2">
 							<span>{group.label}</span>

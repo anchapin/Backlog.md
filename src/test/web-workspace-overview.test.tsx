@@ -4,8 +4,9 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { MemoryRouter } from "react-router-dom";
 import { renderToStaticMarkup } from "react-dom/server";
+import { computeProjectOverview } from "../core/overview.ts";
 import { withReadiness } from "../core/task-detail.ts";
-import type { TaskQuestion } from "../types";
+import type { Task, TaskQuestion } from "../types";
 import SuperprojectTasksView from "../web/components/SuperprojectTasksView";
 import WorkspaceOverview from "../web/components/WorkspaceOverview";
 import WorkspacePage from "../web/components/WorkspacePage";
@@ -244,6 +245,132 @@ it("keeps root and child links distinct in All Tasks, including independent rows
 			window.dispatchEvent(new Event("focus"));
 		});
 		checkOwners();
+	} finally {
+		act(() => root.unmount());
+		Object.assign(globalThis, previous);
+		dom.window.close();
+	}
+});
+
+it("shows the tasks of every project in shared status columns on the All Tasks Board", async () => {
+	const dom = new JSDOM("<div id='app'></div>", { url: "http://localhost/tasks" });
+	const previous = {
+		window: globalThis.window,
+		document: globalThis.document,
+		Node: globalThis.Node,
+		Element: globalThis.Element,
+		IS_REACT_ACT_ENVIRONMENT: Reflect.get(globalThis, "IS_REACT_ACT_ENVIRONMENT"),
+	};
+	Object.assign(globalThis, {
+		window: dom.window,
+		document: dom.window.document,
+		Node: dom.window.Node,
+		Element: dom.window.Element,
+		IS_REACT_ACT_ENVIRONMENT: true,
+		localStorage: dom.window.localStorage,
+	});
+	const project = (id: string, statuses: string[], tasks: Array<Partial<Task> & { id: string; status: string; isReady?: boolean }>) => {
+		const allTasks = tasks.map((task) => ({
+			isReady: false, isBlocked: false, ...task,
+			title: `${id} ${task.id}`, assignee: [], labels: [], dependencies: [], createdDate: "2026-12-01",
+		}));
+		const overview = computeProjectOverview({
+			config: { projectName: id, statuses, dateFormat: "yyyy-mm-dd" },
+			tasks: allTasks, statusCounts: [], branch: null, decisions: [], drafts: [],
+		} as unknown as Parameters<typeof computeProjectOverview>[0]);
+		return { id, path: `./${id}`, name: id, allTasks, overview } as unknown as WorkspaceProjectView;
+	};
+	const projects = [
+		project("web", ["To Do", "Building", "Done"], [
+			{ id: "TASK-1", status: "Building" },
+			{ id: "TASK-2", status: "To Do", isReady: true, acceptanceCriteriaItems: [{ index: 1, text: "Works", checked: false }] },
+			{ id: "TASK-4", status: "Done" },
+		]),
+		project("api", ["Inbox", "building", "Review", "Done"], [
+			{ id: "TASK-1", status: "building" },
+			{ id: "TASK-3", status: "Parked" },
+			{ id: "TASK-5", status: "Done", dueDate: "2026-12-30" },
+		]),
+	];
+	const mount = document.getElementById("app")!;
+	const root = createRoot(mount);
+	const columns = () =>
+		[...mount.querySelectorAll("section[aria-label]")].map((column) => [
+			column.getAttribute("aria-label"),
+			[...column.querySelectorAll("a")].map((link) => {
+				const owner = overviewTaskProject(new URL(link.getAttribute("href")!, "http://localhost"));
+				expect(link.textContent).toContain(owner!);
+				return `${owner} ${link.getAttribute("href")!.match(/TASK-\d+/)![0]}`;
+			}),
+		]);
+	const click = (name: string) =>
+		act(() => [...mount.querySelectorAll("button")].find((button) => button.textContent === name)!.click());
+	try {
+		await act(async () => {
+			root.render(<MemoryRouter initialEntries={["/tasks"]}><SuperprojectTasksView projects={projects} /></MemoryRouter>);
+		});
+		await click("Board");
+		// "Building" and "building" share a column, and the status no project configures comes last.
+		expect(columns()).toEqual([
+			["Inbox", []],
+			["To Do", ["web TASK-2"]],
+			["Building", ["web TASK-1", "api TASK-1"]],
+			["Review", []],
+			// Due dates order the cards across projects.
+			["Done", ["api TASK-5", "web TASK-4"]],
+			["Parked", ["api TASK-3"]],
+		]);
+
+		const requests: Array<[string, unknown]> = [];
+		let failures: Array<{ taskId: string; reason: string }> = [];
+		globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+			const { pathname } = new URL(String(input), "http://localhost");
+			if (pathname.endsWith("/api/open")) return new Response(null, { status: 204 });
+			requests.push([pathname, JSON.parse(String(init?.body))]);
+			return Response.json({ success: true, tasks: [], changedTasks: [], failures });
+		}) as typeof fetch;
+		const column = (name: string) => mount.querySelector(`section[aria-label="${name}"]`)!;
+		const drag = async (owner: string, id: string, to: string) => {
+			const card = [...mount.querySelectorAll('[draggable="true"]')].find((node) => node.textContent?.includes(`${owner} ${id}`))!;
+			const fire = (node: Element, type: string) => {
+				const event = new dom.window.Event(type, { bubbles: true, cancelable: true });
+				Object.assign(event, { dataTransfer: { setData() {} } });
+				node.dispatchEvent(event);
+				return event.defaultPrevented;
+			};
+			await act(async () => { fire(card, "dragstart"); });
+			const dimmed = [...mount.querySelectorAll("section.opacity-40")].map((node) => node.getAttribute("aria-label"));
+			let accepted = false;
+			await act(async () => { accepted = fire(column(to), "dragover"); });
+			await act(async () => { fire(column(to), "drop"); });
+			await act(async () => { fire(card, "dragend"); });
+			return { accepted, dimmed };
+		};
+		// Both projects have a TASK-1: the move goes to the project of the dragged card.
+		await drag("api", "TASK-1", "Review");
+		// The project's own spelling is sent, not the shared column's.
+		await drag("api", "TASK-3", "Building");
+		// A column its project does not have is dimmed and takes nothing.
+		expect(await drag("web", "TASK-1", "Review")).toEqual({ accepted: false, dimmed: ["Inbox", "Review", "Parked"] });
+		// Its own column changes nothing.
+		await drag("web", "TASK-1", "Building");
+		expect(requests).toEqual([
+			["/projects/api/api/tasks/move", { taskIds: ["TASK-1"], targetStatus: "Review" }],
+			["/projects/api/api/tasks/move", { taskIds: ["TASK-3"], targetStatus: "building" }],
+		]);
+		expect(mount.querySelector('[role="alert"]')).toBeNull();
+		// Finishing with unchecked criteria asks first, and a refusal is shown.
+		dom.window.confirm = () => false;
+		await drag("web", "TASK-2", "Done");
+		expect(requests).toHaveLength(2);
+		dom.window.confirm = () => true;
+		failures = [{ taskId: "TASK-2", reason: "Task TASK-2 not found." }];
+		await drag("web", "TASK-2", "Done");
+		expect(requests[2]).toEqual(["/projects/web/api/tasks/move", { taskIds: ["TASK-2"], targetStatus: "Done", force: true }]);
+		expect(mount.querySelector('[role="alert"]')?.textContent).toBe("web TASK-2: Task TASK-2 not found.");
+
+		await click("Ready");
+		expect(columns().flatMap(([, tasks]) => tasks)).toEqual(["web TASK-2"]);
 	} finally {
 		act(() => root.unmount());
 		Object.assign(globalThis, previous);
